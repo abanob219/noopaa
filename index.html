@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Noopaa · Boston ride simulator</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#172820;background:#f6f7f3;font:15px system-ui}
+header,nav,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{background:#102d26;color:white;padding:16px 5vw}
+strong{font:bold 31px Arial;letter-spacing:-2px;color:#c2f778}
+button,select{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:12px;padding:13px;background:#eef2ee}
+nav button{background:transparent;padding:10px 15px}
+nav .on{background:#315048}
+main{display:grid;grid-template-columns:minmax(330px,390px) 1fr;gap:20px;max-width:1500px;margin:auto;padding:4vh 4vw}
+article,aside{background:white;border-radius:23px;overflow:hidden;border:1px solid #dde3db}
+article{padding:26px}
+aside{position:relative;background:#e6e9de;min-height:500px}
+svg{width:100%;height:100%;position:absolute}
+h1{font-size:32px;line-height:1.12;letter-spacing:-1.4px;margin:10px 0 22px}
+h3{margin:22px 0 10px}
+small,p{color:#53685e;line-height:1.5}
+label{display:block;font-size:12px;font-weight:600;margin-top:9px}
+select{width:100%;font-size:16px;margin-top:4px}
+.choice,.ticket{display:flex;align-items:center;text-align:left;gap:12px;width:100%;border:1px solid #dce4dd;background:white;margin:8px 0;border-radius:14px;padding:12px}
+.choice.active{border-color:#235d43;background:#effae6;box-shadow:inset 0 0 0 1px #235d43}
+.choice span,.ticket span{flex:1}
+.choice small,.ticket small{display:block}
+.car{background:#24473b;width:41px;height:23px;border-radius:9px 12px 12px 9px;border:3px solid #172c25;box-shadow:inset 8px 0 #65847c,inset -10px 0 #65847c}
+.primary{background:#143e32;color:white;font-weight:650;width:100%;padding:17px;margin-top:14px}
+button:hover{filter:brightness(.93)}
+.tag{font:700 11px monospace;letter-spacing:1.4px;color:#446e53;text-transform:uppercase}
+footer{position:absolute;bottom:16px;left:16px;right:16px;background:#ffffffed;padding:14px 19px;border-radius:14px}
+#error{color:#a33;margin:0 5vw}
+@media(max-width:800px){main{grid-template-columns:1fr;padding:12px}aside{grid-row:1;min-height:280px}header{padding:12px}nav{gap:0}nav button{padding:9px;font-size:13px}article{padding:20px}footer{padding:8px;bottom:6px;font-size:12px}}
+</style>
+<header><strong>noopaa</strong><nav></nav></header>
+<p id="error" role="alert"></p>
+<main><article></article><aside><svg viewBox="0 0 900 700" role="img" aria-label="Illustrative Boston street grid"></svg><footer></footer></aside></main>
+<script>
+const $ = s => document.querySelector(s);
+const cash = cents => '$' + (cents/100).toFixed(2);
+let state, tab='Ride', origin='North Station', destination='Seaport', kind='City', offers=[];
+let version=0;
+async function api(path, body){
+  const response=await fetch('/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  const result=await response.json();
+  if(!response.ok) throw Error(result.error);
+  return result;
+}
+async function refresh(body){
+  const token=++version;
+  try{
+    const next=await api(body?'rides':'state',body);
+    const prices=origin===destination?[]:await api('quote',{origin,destination});
+    if(token!==version)return;
+    state=next; offers=prices; $('#error').textContent=''; render();
+  }catch(e){$('#error').textContent=e.message+' • Reload to sync.'}
+}
+function map(ride){
+  const pos=([x,y])=>[65+77*x,55+76*y];
+  const [x,y]=pos(state.places[ride?.origin||origin]);
+  const [u,v]=pos(state.places[ride?.destination||destination]);
+  let art='<rect width="900" height="700" fill="#e6e9de"/>';
+  for(let i=0;i<12;i++)for(let j=0;j<10;j++){
+    const [a,b]=pos([i-1,j-1]);
+    art+='<rect x="'+(a+4)+'" y="'+(b+4)+'" width="69" height="68" rx="7" fill="'+
+      ((i*7+j*3)%13===0?'#bed9ac':'#d9dfd5')+'" stroke="#fcfcf6" stroke-width="7"/>';
+  }
+  art+='<path d="M-20 150 Q140 240 240 160 T470 10 L490 -30 H-20Z M900 15 Q590 120 750 285 T900 440Z" fill="#a5d6df"/>';
+  art+='<path d="M0 630L600 25M340 700L900 140" stroke="white" stroke-width="14"/>';
+  for(const [name,point] of Object.entries(state.places)){
+    const [a,b]=pos(point);
+    art+='<text x="'+a+'" y="'+(b-24)+'" text-anchor="middle" font-size="16" font-weight="600" fill="#42564b" stroke="#f6f7ef" stroke-width="5" paint-order="stroke">'+name+'</text>';
+  }
+  const route='M'+x+' '+y+' V'+v+' H'+u;
+  art+='<path d="'+route+'" stroke="white" stroke-width="15" fill="none"/><path d="'+route+'" stroke="#174e3a" stroke-width="8" fill="none"/>';
+  art+='<circle cx="'+x+'" cy="'+y+'" r="11" fill="#b6f879" stroke="#15372a" stroke-width="5"/><rect x="'+(u-10)+'" y="'+(v-10)+'" width="20" height="20" fill="#15372a" stroke="white" stroke-width="4"/>';
+  if(ride){
+    const [a,b]=pos([ride.x,ride.y]);
+    const motion=ride.status==='riding'?route:ride.status==='accepted'?'M'+a+' '+b+' V'+y+' H'+x:ride.status==='arrived'?'M'+x+' '+y+'h0':'M'+a+' '+b+'h0';
+    art+='<g><animateMotion dur="6s" fill="freeze" path="'+motion+'"/><circle r="18" fill="#142e27" stroke="white" stroke-width="3"/><path d="M-8 7L0 -10L8 7L0 4Z" fill="#c2f778"/></g>';
+  }
+  $('svg').innerHTML=art;
+  $('footer').innerHTML='<b>Boston · Demo map</b><span>● Pickup &nbsp; ■ Drop-off</span>';
+}
+function switchTo(name){tab=name;render()}
+function field(label,value,key){
+  return '<label>'+label+'<select onchange="'+key+'=this.value;refresh()">'+Object.keys(state.places).map(p=>'<option '+(value===p?'selected':'')+'>'+p+'</option>').join('')+'</select></label>';
+}
+function action(name){
+  const r=state.rides[0];
+  refresh({action:name,id:r.id,status:r.status});
+}
+function render(){
+  $('nav').innerHTML=['Ride','Driver','History'].map(t=>`<button class="${tab===t?'on':''}" onclick="switchTo('${t}')">${t}</button>`).join('');
+  const r=state.rides.find(t=>!['cancelled','completed'].includes(t.status));
+  map(r);
+  let html='<div class="tag">Boston &nbsp; / &nbsp; Simulation</div>';
+  if(tab==='History'){
+    html+='<h1>Trip history</h1><p>'+state.count+' completed · '+cash(state.total)+' in simulated fares</p>';
+    for(const t of state.rides){
+      html+=`<div class="ticket"><span><b>${t.origin} → ${t.destination}</b><small>${t.status} · ${t.driver} · #${t.id}</small></span>${t.status==='completed'?cash(t.fare):'—'}</div>`;
+      if(t.status==='completed')html+=`<label>Rate this ride<select onchange="refresh({action:'rate',id:${t.id},rating:Number(this.value)})"><option disabled ${t.rating?'':'selected'}>Choose stars</option>${[1,2,3,4,5].map(n=>`<option value="${n}" ${t.rating===n?'selected':''}>${'★'.repeat(n)}</option>`).join('')}</select></label>`;
+    }
+    if(!state.rides.length)html+='<p>Your first ride will appear here.</p>';
+  }else if(r){
+    const titles={requested:'Ride requested',accepted:'Driver en route',arrived:'Driver at pickup',riding:'On your way'};
+    const buttons={requested:'Accept trip',accepted:'Arrive at pickup',arrived:'Start trip',riding:'Finish trip'};
+    html+=`<h1>${titles[r.status]}</h1><h3>${r.origin} → ${r.destination}</h3><p>${r.kind} · ${cash(r.fare)}</p><div class="ticket"><i class="car"></i><span><b>${r.driver}</b><small>${r.car}</small></span></div>`;
+    html+=state.events.map(e=>'<p>✓ '+e.status+' · '+new Date(e.at*1000).toLocaleTimeString()+'</p>').join('');
+    html+=tab==='Driver'?`<button class="primary" onclick="if('${r.status}'==='riding')tab='History';action('advance')">${buttons[r.status]}</button>`:
+      '<button class="primary" onclick="switchTo(\'Driver\')">Continue as driver →</button>';
+    if(r.status!=='riding')html+='<button style="margin-top:12px" onclick="action(\'cancel\')">Cancel ride</button>';
+  }else if(tab==='Driver'){
+    html+='<h1>Ready for trips</h1><p>Request a ride to simulate a dispatch.</p><button class="primary" onclick="switchTo(\'Ride\')">Plan a ride</button>';
+  }else{
+    html+='<h1>Where to?</h1>'+field('●  Pickup',origin,'origin')+field('■  Drop-off',destination,'destination');
+    if(!offers.length)html+='<p>Choose different stops.</p>';
+    else{
+      html+='<h3>Choose a ride</h3>';
+      for(const o of offers)html+=`<button class="choice ${kind===o.kind?'active':''}" onclick="kind='${o.kind}';render()"><i class="car"></i><span><b>${o.kind}</b><small>${o.eta} min away · ${o.seats} seats</small></span><b>${cash(o.fare)}</b></button>`;
+      html+=`<p>${offers[0].miles} mi · ${offers[0].minutes} min · Demo payment</p><button class="primary" onclick="refresh({action:'request',origin,destination,kind})">Request ${kind} →</button>`;
+    }
+  }
+  $('article').innerHTML=html;
+}
+refresh();
+</script>
+</html>
